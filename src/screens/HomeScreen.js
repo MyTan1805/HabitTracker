@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { getHabits, saveHabits } from '../utils/storage';
 import { calculateStats } from '../utils/helpers';
+import * as Notifications from 'expo-notifications';
 
 export default function HomeScreen({ navigation }) {
   const [habits, setHabits] = useState([]);
@@ -31,16 +32,51 @@ export default function HomeScreen({ navigation }) {
 
   const toggleComplete = async (id) => {
     const today = new Date().toISOString().split('T')[0];
-    const updatedHabits = habits.map(habit => {
-      if (habit.id === id) {
-        const isCompleted = habit.completedDates.includes(today);
-        let newDates = isCompleted 
-          ? habit.completedDates.filter(d => d !== today)
-          : [...habit.completedDates, today];
-        return { ...habit, completedDates: newDates };
+    const habit = habits.find(h => h.id === id);
+    
+    if (!habit) return;
+
+    const isCompleted = habit.completedDates.includes(today);
+    let newDates;
+
+    if (isCompleted) {
+      // TRƯỜNG HỢP 1: BỎ check (Chưa làm xong)
+      // -> Phải đặt lại thông báo nhắc nhở cho tối nay (nếu có cài nhắc nhở)
+      newDates = habit.completedDates.filter(d => d !== today);
+      
+      if (habit.reminderTime) {
+        // Lấy giờ phút từ reminderTime đã lưu
+        const triggerDate = new Date(habit.reminderTime);
+        const now = new Date();
+        
+        // Chỉ đặt lại nếu giờ nhắc nhở chưa trôi qua trong ngày hôm nay
+        // (Ví dụ: Giờ là 19h, nhắc lúc 20h -> Đặt lại. Nếu nhắc lúc 7h sáng thì thôi khỏi đặt vì qua rồi)
+        if (triggerDate.getHours() > now.getHours() || 
+           (triggerDate.getHours() === now.getHours() && triggerDate.getMinutes() > now.getMinutes())) {
+             
+             await Notifications.scheduleNotificationAsync({
+                identifier: `reminder-${habit.id}`, // Đặt ID cố định để quản lý
+                content: { title: "Đừng quên nhé!", body: `Bạn chưa hoàn thành: ${habit.title}` },
+                trigger: { hour: triggerDate.getHours(), minute: triggerDate.getMinutes(), repeats: true },
+             });
+        }
       }
-      return habit;
+
+    } else {
+      // TRƯỜNG HỢP 2: ĐÃ check (Làm xong rồi)
+      // -> Hủy thông báo nhắc nhở để tối không bị làm phiền
+      newDates = [...habit.completedDates, today];
+      
+      // Hủy thông báo theo ID (chúng ta quy ước ID là `reminder-ID_THOI_QUEN`)
+      await Notifications.cancelScheduledNotificationAsync(`reminder-${habit.id}`);
+    }
+
+    // Lưu dữ liệu
+    const updatedHabits = habits.map(h => {
+      if (h.id === id) return { ...h, completedDates: newDates };
+      return h;
     });
+    
     setHabits(updatedHabits);
     await saveHabits(updatedHabits);
   };
